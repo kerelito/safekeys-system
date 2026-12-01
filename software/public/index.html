@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#101012">
+<title>SafeKeys — panel operatora</title>
+<link rel="icon" type="image/svg+xml" href="/assets/safekeys-logo.svg">
+<link rel="alternate icon" type="image/png" href="/assets/safekeys-logo.png">
+<link rel="stylesheet" href="/styles.css">
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+
+<body>
+<div id="authView" class="auth-shell hidden">
+  <div class="auth-card">
+    <div class="auth-header">
+      <img src="/assets/safekeys-logo.svg" alt="SafeKeys logo" class="logo-mark">
+      <span class="eyebrow">SafeKeys</span>
+      <h1 class="auth-title">Zaloguj się do panelu</h1>
+      <p class="auth-subtitle">Panel skrytek, kodów czasowych, RFID i diagnostyki.</p>
+    </div>
+
+    <form id="loginForm" class="auth-form">
+      <label class="field">
+        <span class="field-label">Login</span>
+        <input id="loginUsername" type="text" autocomplete="username" required>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Hasło</span>
+        <input id="loginPassword" type="password" autocomplete="current-password" required>
+      </label>
+
+      <button type="submit">Zaloguj</button>
+      <div id="authError" class="auth-error"></div>
+    </form>
+  </div>
+</div>
+
+<div id="appView" class="app-root hidden">
+  <header class="topbar">
+    <button id="menuButton" class="menu-button" type="button" aria-label="Otwórz menu" aria-controls="menuDrawer">
+      <span></span>
+    </button>
+
+    <div class="topbar-title">
+      <span id="currentBreadcrumb" class="breadcrumb">SafeKeys</span>
+      <strong id="currentViewTitle">Pulpit</strong>
+    </div>
+
+    <div class="topbar-actions">
+      <div id="systemStatus" class="system-status" aria-label="Status systemu">
+        <button id="serverStatus" class="status-indicator" type="button" data-service="server" aria-label="Status API">
+          <span class="status-dot"></span>
+          <span class="status-label">API</span>
+          <span class="status-value">Sprawdzanie</span>
+          <span class="status-popover">
+            <strong>API</strong>
+            <small>Łączenie...</small>
+          </span>
+        </button>
+        <button id="databaseStatus" class="status-indicator" type="button" data-service="database" aria-label="Status bazy danych">
+          <span class="status-dot"></span>
+          <span class="status-label">DB</span>
+          <span class="status-value">Sprawdzanie</span>
+          <span class="status-popover">
+            <strong>Baza danych</strong>
+            <small>Oczekiwanie na status...</small>
+          </span>
+        </button>
+        <button id="esp32Status" class="status-indicator" type="button" data-service="esp32" aria-label="Status ESP32">
+          <span class="status-dot"></span>
+          <span class="status-label">ESP32</span>
+          <span class="status-value">Sprawdzanie</span>
+          <span class="status-popover">
+            <strong>ESP32</strong>
+            <small>Oczekiwanie na heartbeat...</small>
+          </span>
+        </button>
+      </div>
+
+      <details class="profile-menu">
+        <summary id="userChip" class="user-chip hidden">
+          <strong id="userDisplayName"></strong>
+          <span id="userUsername"></span>
+        </summary>
+        <div class="profile-panel">
+          <button id="themeToggle" class="secondary-button profile-action" type="button">Motyw: system</button>
+          <button id="compactToggle" class="secondary-button profile-action compact-toggle" type="button">Tryb: zaawansowany</button>
+          <button id="logoutButton" class="secondary-button profile-action" type="button">Wyloguj</button>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside id="menuDrawer" class="menu-drawer">
+      <div class="sidebar-brand">
+        <img src="/assets/safekeys-logo.svg" alt="SafeKeys logo" class="brand-mark">
+        <div>
+          <strong>SafeKeys</strong>
+          <span>Panel operatora</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Nawigacja główna">
+        <button class="menu-link active" type="button" data-page="dashboard">Pulpit</button>
+        <button class="menu-link" type="button" data-page="lockers">Skrytki</button>
+        <button class="menu-link" type="button" data-page="access">Dostępy</button>
+        <button class="menu-link" type="button" data-page="users" data-advanced-only="true">Użytkownicy RFID</button>
+        <button class="menu-link" type="button" data-page="items" data-advanced-only="true">Przedmioty RFID</button>
+        <button class="menu-link" type="button" data-page="returns" data-advanced-only="true">Zwroty</button>
+        <button class="menu-link" type="button" data-page="logs">Logi</button>
+        <button class="menu-link" type="button" data-page="diagnostics" data-advanced-only="true">Diagnostyka</button>
+        <button id="panelUsersMenuLink" class="menu-link hidden" type="button" data-page="panelUsers" data-advanced-only="true">Administracja</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="menu-link muted" type="button" data-page="diagnostics">Ustawienia</button>
+        <button class="menu-link muted" type="button" onclick="logout()">Wyloguj</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <section id="dashboardPage" class="page active">
+        <div class="page-heading">
+          <div>
+            <h1>Pulpit</h1>
+            <p>Stan systemu i szybkie akcje operatora.</p>
+          </div>
+        </div>
+
+        <div id="systemHealthCard" class="card system-health-card">
+          <div>
+            <span class="eyebrow">Stan systemu</span>
+            <h2 id="systemHealthTitle">Sprawdzanie systemu</h2>
+            <p id="systemHealthMeta">Pobieram status API, bazy danych i ESP32.</p>
+          </div>
+          <button class="secondary-button" type="button" onclick="refreshSystemStatus()">Odśwież</button>
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric-card">
+            <span class="metric-label">Skrytki</span>
+            <strong id="metricReadyLockers" class="metric-value">0/3</strong>
+            <small>Gotowe operacyjnie</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Aktywne kody</span>
+            <strong id="metricActiveCodes" class="metric-value">0</strong>
+            <small>Trwające dostępy</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Alerty</span>
+            <strong id="metricAlerts" class="metric-value">0</strong>
+            <small>Wymagają sprawdzenia</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">RFID</span>
+            <strong id="metricRfidTags" class="metric-value">0</strong>
+            <small>Znaczniki w konfiguracji</small>
+          </article>
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric-card">
+            <span class="metric-label">Aktywne zwroty</span>
+            <strong id="metricActiveReturns" class="metric-value">0</strong>
+            <small>Sesje w toku</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Zwroty dziś</span>
+            <strong id="metricReturnsToday" class="metric-value">0</strong>
+            <small>Zakończone poprawnie</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Błędy zwrotów</span>
+            <strong id="metricReturnFailures" class="metric-value">0</strong>
+            <small>Dziś</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Konflikty</span>
+            <strong id="metricReturnConflicts" class="metric-value">0</strong>
+            <small>Przedmioty RFID</small>
+          </article>
+        </div>
+
+        <div class="dashboard-grid">
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Stan skrytek</h2>
+                <p>Szybki podgląd komór S1-S3.</p>
+              </div>
+              <button class="secondary-button" type="button" onclick="setPage('lockers')">Pełna lista</button>
+            </div>
+            <div id="dashboardLockers" class="compact-locker-list"></div>
+          </div>
+
+          <div class="card alerts-card">
+            <div class="section-header">
+              <div>
+                <h2>Alerty</h2>
+                <p>Sygnały wymagające uwagi.</p>
+              </div>
+              <span id="alertsCount" class="count-pill">0</span>
+            </div>
+            <div id="alertsList" class="alerts-list"></div>
+          </div>
+        </div>
+
+        <div class="dashboard-grid">
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Ostatnie zdarzenia</h2>
+                <p>Najnowsze wpisy systemowe.</p>
+              </div>
+              <button class="secondary-button" type="button" onclick="setPage('logs')">Otwórz logi</button>
+            </div>
+            <div id="recentEventsList" class="recent-events-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Kolejka ESP32</h2>
+                <p>Ostatnie polecenia do urządzenia.</p>
+              </div>
+              <span id="dashboardRemoteActionsCount" class="count-pill">0</span>
+            </div>
+            <div id="dashboardRemoteActionsList" class="remote-actions-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="lockersPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Skrytki</h1>
+            <p>Codzienna obsługa komór, kluczy i drzwi.</p>
+          </div>
+          <div class="page-actions">
+            <button class="secondary-button" type="button" onclick="loadLockers()">Odśwież</button>
+            <button class="danger subtle-danger" type="button" onclick="releaseAllLockers()" data-operation-only>Zwolnij wszystkie</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div id="lockers" class="data-table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="accessPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Dostępy</h1>
+            <p>Kody czasowe i aktywne uprawnienia.</p>
+          </div>
+        </div>
+
+        <div id="esp32SyncNotice" class="inline-alert hidden">
+          <strong>ESP32 offline</strong>
+          <span>Kod zostanie zapisany w panelu, a synchronizacja z urządzeniem wróci po odzyskaniu połączenia.</span>
+        </div>
+
+        <div class="split-grid access-grid">
+          <div class="card form-card">
+            <div class="section-copy">
+              <h2>Nowy kod</h2>
+              <p>Skrytka, czas i opcjonalny e-mail.</p>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span class="field-label">Skrytka</span>
+                <select id="locker">
+                  <option value="1">Skrytka S1</option>
+                  <option value="2">Skrytka S2</option>
+                  <option value="3">Skrytka S3</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Czas ważności</span>
+                <select id="hours">
+                  <option value="2">2 godziny</option>
+                  <option value="4">4 godziny</option>
+                  <option value="6">6 godzin</option>
+                  <option value="8">8 godzin</option>
+                  <option value="12">12 godzin</option>
+                  <option value="24">24 godziny</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span class="field-label">E-mail opcjonalnie</span>
+                <input id="recipientEmail" type="email" inputmode="email" autocomplete="email" placeholder="operator@firma.pl">
+              </label>
+
+              <button id="generateButton" type="button" onclick="generateCode()" data-operation-only>Generuj kod</button>
+            </div>
+          </div>
+
+          <div class="card generated-card">
+            <div class="section-copy">
+              <h2>Ostatni kod</h2>
+              <p>Ostatnia operacja generowania.</p>
+            </div>
+            <div class="generated-output">
+              <div class="generated-output-header">
+                <small>Ostatnio wygenerowany kod</small>
+                <div class="inline-actions">
+                  <span id="generatedDeliveryStatus" class="delivery-status hidden"></span>
+                  <button id="copyGeneratedCodeButton" class="secondary-button inline-copy-button hidden" type="button">Kopiuj</button>
+                </div>
+              </div>
+              <strong id="generatedCode" class="generated-code">----</strong>
+              <p id="generatedCodeMeta" class="generated-meta">Kod pojawi się tutaj po wygenerowaniu.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <div>
+              <h2>Aktywne dostępy</h2>
+              <p>Kody nadal ważne.</p>
+            </div>
+            <span id="activeCodesCount" class="count-pill">0</span>
+          </div>
+          <div class="data-table">
+            <div class="table-head active-codes-head">
+              <span>Kod</span>
+              <span>Skrytka</span>
+              <span>Odbiorca</span>
+              <span>Wygasa</span>
+              <span>Akcje</span>
+            </div>
+            <div id="activeCodes" class="table-body"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="logsPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Logi</h1>
+            <p>Zdarzenia, filtry i eksport CSV.</p>
+          </div>
+          <div class="page-actions">
+            <span id="logsCount" class="count-pill">0</span>
+            <button id="exportLogsButton" class="secondary-button" type="button">Eksport CSV</button>
+            <button class="danger subtle-danger" type="button" onclick="clearLogs()" data-rfid-admin-only>Wyczyść logi</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="filters-grid">
+            <label class="field mini-field">
+              <span class="field-label">Typ zdarzenia</span>
+              <select id="logEventFilter">
+                <option value="">Wszystkie</option>
+              </select>
+            </label>
+            <label class="field mini-field">
+              <span class="field-label">Skrytka</span>
+              <select id="logLockerFilter">
+                <option value="">Wszystkie</option>
+                <option value="1">Skrytka S1</option>
+                <option value="2">Skrytka S2</option>
+                <option value="3">Skrytka S3</option>
+              </select>
+            </label>
+            <label class="field mini-field">
+              <span class="field-label">Od</span>
+              <input id="logFromFilter" type="datetime-local">
+            </label>
+            <label class="field mini-field">
+              <span class="field-label">Do</span>
+              <input id="logToFilter" type="datetime-local">
+            </label>
+            <label class="field mini-field search-field">
+              <span class="field-label">Szukaj</span>
+              <input id="logSearchInput" type="search" placeholder="kod, UID, operator...">
+            </label>
+            <button id="logFilterReset" class="secondary-button" type="button">Reset</button>
+          </div>
+
+          <div class="data-table logs-table">
+            <div class="table-head logs-head">
+              <span>Czas</span>
+              <span>Typ zdarzenia</span>
+              <span>Skrytka</span>
+              <span>UID / kod</span>
+              <span>Operator</span>
+              <span>Status</span>
+              <span>Akcja</span>
+            </div>
+            <ul id="logs" class="table-body"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="usersPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Użytkownicy RFID</h1>
+            <p>Osoby, znaczniki RFID i skrytki.</p>
+          </div>
+          <span id="rfidUsersCount" class="count-pill">0</span>
+        </div>
+
+        <div class="split-grid">
+          <div class="card form-card">
+            <div class="section-copy">
+              <h2>Dodaj użytkownika</h2>
+              <p>Znacznik RFID i zakres dostępu.</p>
+            </div>
+
+            <form id="rfidUserForm" class="auth-form" data-rfid-admin-only>
+              <input id="rfidUserId" type="hidden">
+              <label class="field">
+                <span class="field-label">Nazwa użytkownika</span>
+                <input id="rfidUserName" type="text" placeholder="Jan Kowalski" required>
+              </label>
+              <label class="field">
+                <span class="field-label">ID znacznika RFID</span>
+                <input id="rfidUserTagId" type="text" placeholder="04A1B2C3D4" required>
+              </label>
+              <div class="field">
+                <span class="field-label">Dostępne skrytki</span>
+                <div class="checkbox-grid">
+                  <label class="checkbox-card"><input type="checkbox" name="allowedLocker" value="1"> <span>S1</span></label>
+                  <label class="checkbox-card"><input type="checkbox" name="allowedLocker" value="2"> <span>S2</span></label>
+                  <label class="checkbox-card"><input type="checkbox" name="allowedLocker" value="3"> <span>S3</span></label>
+                </div>
+              </div>
+              <button id="rfidUserSubmit" type="submit">Dodaj użytkownika</button>
+              <button id="rfidUserReset" class="secondary-button" type="button">Wyczyść formularz</button>
+            </form>
+            <p class="field-help hidden" data-rfid-readonly-note>Masz dostęp tylko do podglądu konfiguracji RFID.</p>
+          </div>
+
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Lista użytkowników</h2>
+                <p><span id="rfidUsersSnapshotCount">0</span> użytkowników, <span id="rfidUsersSnapshotAccess">0</span> przypisań do skrytek.</p>
+              </div>
+              <button class="secondary-button" type="button" onclick="loadRfidUsers()">Odśwież</button>
+            </div>
+            <div class="list-toolbar">
+              <label class="field mini-field search-field">
+                <span class="field-label">Szukaj użytkownika</span>
+                <input id="rfidUsersSearch" type="search" placeholder="nazwa, znacznik, skrytka...">
+              </label>
+            </div>
+            <div class="data-table">
+              <div class="table-head rfid-users-head">
+                <span>Nazwa</span>
+                <span>Znacznik RFID</span>
+                <span>Dostęp</span>
+                <span>Ostatnie użycie</span>
+                <span>Akcje</span>
+              </div>
+              <div id="rfidUsersList" class="table-body"></div>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+      <section id="itemsPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Przedmioty RFID</h1>
+            <p>Obiekty rozpoznawane w skrytkach.</p>
+          </div>
+          <span id="rfidItemsCount" class="count-pill">0</span>
+        </div>
+
+        <div class="split-grid">
+          <div class="card form-card">
+            <div class="section-copy">
+              <h2>Dodaj przedmiot</h2>
+              <p>Nazwa, UID i typ.</p>
+            </div>
+
+            <form id="rfidItemForm" class="auth-form" data-rfid-admin-only>
+              <input id="rfidItemId" type="hidden">
+              <label class="field">
+                <span class="field-label">Nazwa przedmiotu</span>
+                <input id="rfidItemName" type="text" placeholder="Klucz do magazynu" required>
+              </label>
+              <label class="field">
+                <span class="field-label">UID znacznika RFID</span>
+                <div class="inline-field">
+                  <input id="rfidItemTagId" type="text" placeholder="04A1B2C3D4" required>
+                  <button id="assignRfidTagButton" class="secondary-button" type="button">Rozpocznij zapis znacznika</button>
+                </div>
+                <small id="rfidAssignmentStatus" class="field-help">Identyfikator można wprowadzić ręcznie lub zapisać za pomocą czytnika administracyjnego.</small>
+              </label>
+              <label class="field">
+                <span class="field-label">Typ</span>
+                <select id="rfidItemType" required>
+                  <option value="brelok">Brelok</option>
+                  <option value="karta">Karta</option>
+                  <option value="inne">Inne</option>
+                  <option value="klucz_master" data-master-option>Klucz master</option>
+                  <option value="karta_master" data-master-option>Karta master</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Przypisana skrytka</span>
+                <select id="rfidItemAssignedLocker">
+                  <option value="">Brak przypisania</option>
+                  <option value="1">Skrytka S1</option>
+                  <option value="2">Skrytka S2</option>
+                  <option value="3">Skrytka S3</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Status</span>
+                <select id="rfidItemStatus" required>
+                  <option value="IN_LOCKER">W skrytce</option>
+                  <option value="CHECKED_OUT">Wydany</option>
+                  <option value="RETURN_PENDING">Oczekuje na zwrot</option>
+                  <option value="RETURN_IN_PROGRESS">Zwrot w toku</option>
+                  <option value="CONFLICT">Konflikt</option>
+                  <option value="UNKNOWN">Nieznany</option>
+                  <option value="UNASSIGNED">Brak przypisania</option>
+                </select>
+              </label>
+              <button id="rfidItemSubmit" type="submit">Dodaj przedmiot</button>
+              <button id="rfidItemReset" class="secondary-button" type="button">Wyczyść formularz</button>
+            </form>
+            <p class="field-help hidden" data-rfid-readonly-note>Masz dostęp tylko do podglądu przedmiotów RFID.</p>
+          </div>
+
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Lista przedmiotów</h2>
+                <p><span id="rfidItemsSnapshotCount">0</span> przedmiotów, <span id="rfidItemsSnapshotTypes">0</span> aktywne typy.</p>
+              </div>
+              <button class="secondary-button" type="button" onclick="loadRfidItems()">Odśwież</button>
+            </div>
+            <div class="list-toolbar">
+              <label class="field mini-field search-field">
+                <span class="field-label">Szukaj przedmiotu</span>
+                <input id="rfidItemsSearch" type="search" placeholder="nazwa, UID, typ...">
+              </label>
+            </div>
+            <div class="data-table">
+              <div class="table-head rfid-items-head">
+                <span>Nazwa</span>
+                <span>UID</span>
+                <span>Typ</span>
+                <span>Skrytka</span>
+                <span>Status</span>
+                <span>Ostatnio</span>
+                <span>Konflikt</span>
+                <span>Akcje</span>
+              </div>
+              <div id="rfidItemsList" class="table-body"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="returnsPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Zwroty</h1>
+            <p>Aktywne sesje i historia zwrotu przedmiotów RFID.</p>
+          </div>
+          <div class="page-actions">
+            <span id="returnsCount" class="count-pill">0</span>
+            <button class="secondary-button" type="button" onclick="loadReturns()">Odśwież</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <div>
+              <h2>Aktywne zwroty</h2>
+              <p>Sesje oczekujące na przedmiot i zamknięcie drzwi.</p>
+            </div>
+            <span id="activeReturnsCount" class="count-pill">0</span>
+          </div>
+          <div class="data-table">
+            <div class="table-head returns-head">
+              <span>Przedmiot</span>
+              <span>UID</span>
+              <span>Skrytka</span>
+              <span>Start</span>
+              <span>Pozostało</span>
+              <span>Status</span>
+              <span>Etap</span>
+              <span>Akcje</span>
+            </div>
+            <div id="activeReturnsList" class="table-body"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <div>
+              <h2>Historia zwrotów</h2>
+              <p>Ostatnie zakończone sesje.</p>
+            </div>
+            <span id="returnHistoryCount" class="count-pill">0</span>
+          </div>
+          <div class="data-table">
+            <div class="table-head return-history-head">
+              <span>Przedmiot</span>
+              <span>UID</span>
+              <span>Skrytka</span>
+              <span>Start</span>
+              <span>Koniec</span>
+              <span>Wynik</span>
+              <span>Powód</span>
+              <span>Czas</span>
+            </div>
+            <div id="returnHistoryList" class="table-body"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="diagnosticsPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Diagnostyka</h1>
+            <p>API, DB, ESP32 i kolejka poleceń.</p>
+          </div>
+          <button class="secondary-button" type="button" onclick="refreshSystemStatus()">Odśwież status</button>
+        </div>
+
+        <div class="diagnostics-grid">
+          <article class="card status-summary-tile">
+            <span class="metric-label">API</span>
+            <strong id="summaryServerState">Sprawdzanie</strong>
+            <small id="summaryServerMeta">Oczekiwanie na odpowiedź</small>
+          </article>
+          <article class="card status-summary-tile">
+            <span class="metric-label">DB</span>
+            <strong id="summaryDatabaseState">Sprawdzanie</strong>
+            <small id="summaryDatabaseMeta">Oczekiwanie na status</small>
+          </article>
+          <article class="card status-summary-tile">
+            <span class="metric-label">ESP32</span>
+            <strong id="summaryDeviceState">Sprawdzanie</strong>
+            <small id="summaryDeviceMeta">Brak heartbeat</small>
+          </article>
+          <article class="card status-summary-tile">
+            <span class="metric-label">Ostatni kontakt</span>
+            <strong id="summaryHeartbeat">brak danych</strong>
+            <small id="summaryHeartbeatMeta">ESP32 / Socket.IO</small>
+          </article>
+        </div>
+
+        <div class="split-grid">
+          <div class="card">
+            <div class="section-copy">
+              <h2>Urządzenie</h2>
+              <p>Ostatni heartbeat i transport.</p>
+            </div>
+            <dl id="diagnosticsList" class="details-list">
+              <div><dt>Device ID</dt><dd id="diagnosticDeviceId">brak danych</dd></div>
+              <div><dt>IP</dt><dd id="diagnosticIp">brak danych</dd></div>
+              <div><dt>Ping</dt><dd id="diagnosticPing">brak danych</dd></div>
+              <div><dt>Socket / transport</dt><dd id="diagnosticTransport">brak danych</dd></div>
+              <div><dt>Firmware</dt><dd id="diagnosticFirmware">brak danych</dd></div>
+              <div><dt>Uptime</dt><dd id="diagnosticUptime">brak danych</dd></div>
+              <div><dt>Wolna pamięć</dt><dd id="diagnosticHeap">brak danych</dd></div>
+              <div><dt>RSSI WiFi</dt><dd id="diagnosticRssi">brak danych</dd></div>
+            </dl>
+          </div>
+
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Polecenia do ESP32</h2>
+                <p>Kolejka i potwierdzenia.</p>
+              </div>
+              <div class="inline-actions">
+                <span id="remoteActionsCount" class="count-pill">0</span>
+                <button id="refreshRemoteActionsButton" class="secondary-button" type="button">Odśwież</button>
+              </div>
+            </div>
+            <div id="remoteActionsList" class="remote-actions-list"></div>
+          </div>
+        </div>
+        <div class="card research-panel" id="researchPanel">
+          <div class="section-header">
+            <div><h2>Badania prototypu</h2><p>Sesje i próby są zapisywane na serwerze. Wyniki fizyczne, symulowane i automatyczne mają odrębne oznaczenia.</p></div>
+            <button id="researchRefresh" class="secondary-button" type="button">Odśwież</button>
+          </div>
+          <div class="research-controls">
+            <label>Sesja <select id="researchSessionSelect"><option value="">Nowa sesja</option></select></label>
+            <label>Źródło <select id="researchSource"><option value="physical">Rzeczywisty prototyp</option><option value="simulation">Symulacja</option><option value="automated">Test automatyczny</option></select></label>
+            <label>Wersja firmware <input id="researchFirmware" placeholder="z heartbeat lub wpisz wersję"></label>
+            <label>Warunki badania <textarea id="researchConditions" rows="2" placeholder="Zasilanie, sieć, obciążenie, konfiguracja, miejsce"></textarea></label>
+          </div>
+          <div class="inline-actions"><button id="researchStart" type="button">Rozpocznij sesję</button><button id="researchFinish" class="secondary-button" type="button">Zakończ sesję</button><span id="researchSessionMeta"></span></div>
+          <div class="research-export"><button id="researchExportToggle" type="button" class="secondary-button" aria-expanded="false">Eksportuj wyniki badań</button><div id="researchExportOptions" class="inline-actions" hidden><button type="button" data-research-export="raw.csv">Surowe CSV</button><button type="button" data-research-export="statistics.csv">Statystyki CSV</button><button type="button" data-research-export="report.md">Raport Markdown</button><button type="button" data-research-export="chart.svg">Wykres SVG</button></div></div>
+          <h3>Testy funkcjonalne</h3>
+          <p>Wybierz scenariusz i rozpocznij próbę przed wykonaniem działania w zwykłym panelu lub na urządzeniu. Zdarzenia systemowe zostaną dołączone automatycznie. Wynik fizyczny potwierdź po obserwacji.</p>
+          <div id="researchScenarios" class="research-scenarios"></div>
+          <h3>Pomiary czasów reakcji</h3>
+          <p>Cel: co najmniej 10 <b>ważnych</b> prób każdego rodzaju. Podczas zwykłych operacji ESP32 i panel zapisują pomiary automatycznie. Przycisk „Rozpocznij próbę” pozwala przypisać następną operację do próby zaplanowanej przez operatora. Brakujące znaczniki pozostają w danych jako próby nieudane, przerwane lub nieważne.</p>
+          <div class="research-controls"><label>Operacja <select id="researchMetric"></select></label><button id="researchTimingStart" type="button">Rozpocznij próbę</button><span id="researchTimingPending"></span></div>
+          <div class="research-controls"><label>Status <select id="researchTimingStatus"><option value="failed">Nieudana</option><option value="interrupted">Przerwana</option><option value="invalid">Nieważna</option></select></label><label>Przyczyna <input id="researchTimingReason" placeholder="np. timeout, brak telemetrii"></label><button id="researchTimingClose" type="button">Zapisz wynik próby</button></div>
+          <h3>Pomiary elektryczne</h3>
+          <div class="research-controls"><label>Napięcie [V] <input id="researchVoltage" type="number" step="any" min="0"></label><label>Prąd [A] <input id="researchCurrent" type="number" step="any" min="0"></label><label>Miernik <input id="researchInstrument" placeholder="Model i zakres"></label><button id="researchElectricalSave" type="button">Zapisz pomiar</button></div>
+          <h3>Wyniki</h3><div id="researchSummary"></div><div id="researchDiagnostics"></div><div id="researchStats" class="research-table-wrap"></div><div id="researchChart" class="research-chart"></div><div id="researchTrials" class="research-table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="panelUsersPage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Administracja</h1>
+            <p>Konta panelu i kopie danych.</p>
+          </div>
+          <div class="page-actions">
+            <span id="panelUsersCount" class="count-pill">0</span>
+            <button id="backupExportButton" class="secondary-button" type="button">Eksport kopii danych (JSON)</button>
+          </div>
+        </div>
+
+        <div class="split-grid">
+          <div class="card form-card">
+            <div class="section-copy">
+              <h2>Konto panelu</h2>
+              <p>Operator i rola konta.</p>
+            </div>
+
+            <form id="panelUserForm" class="auth-form">
+              <input id="panelUserId" type="hidden">
+              <label class="field">
+                <span class="field-label">Nazwa</span>
+                <input id="panelUserDisplayName" type="text" placeholder="Jan Kowalski" required>
+              </label>
+              <label class="field">
+                <span class="field-label">Login</span>
+                <input id="panelUserUsername" type="text" placeholder="operator" required>
+              </label>
+              <label class="field">
+                <span class="field-label">Hasło</span>
+                <input id="panelUserPassword" type="password" placeholder="Minimum 6 znaków">
+                <small class="field-help">Przy edycji zostaw puste, jeśli hasło ma pozostać bez zmian.</small>
+              </label>
+              <label class="field">
+                <span class="field-label">Rola</span>
+                <select id="panelUserRole" required>
+                  <option value="master">Master</option>
+                  <option value="admin">Administrator</option>
+                  <option value="operator">Operator</option>
+                  <option value="viewer">Podgląd</option>
+                </select>
+              </label>
+              <button id="panelUserSubmit" type="submit">Dodaj użytkownika</button>
+              <button id="panelUserReset" class="secondary-button" type="button">Wyczyść formularz</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="section-header">
+              <div>
+                <h2>Lista kont</h2>
+                <p><span id="panelUsersSnapshotCount">0</span> kont, <span id="panelUsersSnapshotMasters">0</span> z rolą Master.</p>
+              </div>
+              <button class="secondary-button" type="button" onclick="loadPanelUsers()">Odśwież</button>
+            </div>
+            <div class="list-toolbar">
+              <label class="field mini-field search-field">
+                <span class="field-label">Szukaj konta</span>
+                <input id="panelUsersSearch" type="search" placeholder="nazwa, login, rola...">
+              </label>
+            </div>
+            <div class="data-table">
+              <div class="table-head panel-users-head">
+                <span>Nazwa</span>
+                <span>Login</span>
+                <span>Rola</span>
+                <span>Ostatnie logowanie</span>
+                <span>Akcje</span>
+              </div>
+              <div id="panelUsersList" class="table-body"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="confirmOverlay" class="confirm-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="confirm-dialog">
+    <span class="eyebrow">Potwierdzenie akcji</span>
+    <h2 id="confirmTitle">Potwierdź operację</h2>
+    <p id="confirmMessage">Ta akcja wymaga potwierdzenia.</p>
+    <div class="confirm-actions">
+      <button id="confirmCancel" class="secondary-button" type="button">Anuluj</button>
+      <button id="confirmAccept" class="danger" type="button">Potwierdź</button>
+    </div>
+  </div>
+</div>
+
+<div id="logDetailsOverlay" class="confirm-overlay inspector-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="logDetailsTitle">
+  <div class="confirm-dialog inspector-panel">
+    <span class="eyebrow">Szczegóły zdarzenia</span>
+    <h2 id="logDetailsTitle">Log systemowy</h2>
+    <p id="logDetailsSummary">Szczegółowe informacje o zdarzeniu.</p>
+    <dl id="logDetailsList" class="log-details-list"></dl>
+    <div class="confirm-actions">
+      <button id="logDetailsClose" class="secondary-button" type="button">Zamknij</button>
+    </div>
+  </div>
+</div>
+
+<div id="lockerDetailsOverlay" class="confirm-overlay inspector-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockerDetailsTitle">
+  <div class="confirm-dialog inspector-panel locker-details-dialog">
+    <span class="eyebrow">Szczegóły skrytki</span>
+    <h2 id="lockerDetailsTitle">Skrytka</h2>
+    <p id="lockerDetailsSummary">Aktualny stan komory i ostatnie zdarzenia.</p>
+    <div id="lockerDetailsStatus" class="locker-details-status"></div>
+    <div id="lockerDetailsItem" class="locker-details-item"></div>
+    <div class="locker-details-history">
+      <div class="locker-details-history-header">
+        <strong>Ostatnie zdarzenia</strong>
+        <button id="lockerDetailsRefresh" class="secondary-button" type="button">Odśwież</button>
+      </div>
+      <div id="lockerDetailsLogs" class="locker-details-logs"></div>
+    </div>
+    <div class="confirm-actions">
+      <button id="lockerDetailsOpen" type="button" data-operation-only>Otwórz skrytkę</button>
+      <button id="lockerDetailsClose" class="secondary-button" type="button">Zamknij</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="/app.js"></script>
+<script src="/research.js"></script>
+</body>
+</html>
